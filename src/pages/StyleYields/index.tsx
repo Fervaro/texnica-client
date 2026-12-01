@@ -24,13 +24,14 @@ const mapStyleYield = (raw: any): StyleYield => ({
   styleCode: raw.styleCode ?? raw.StyleCode ?? '',
   componentId: raw.componentId ?? raw.ComponentId ?? 0,
   componentCode: raw.componentCode ?? raw.ComponentCode ?? '',
+  gsm: raw.gsm ?? raw.Gsm,
   yieldQuoted: raw.yieldQuoted ?? raw.YieldQuoted,
   active: raw.active ?? raw.Active ?? true,
   createdAt: raw.createdAt ?? raw.CreatedAt ?? '',
   updatedAt: raw.updatedAt ?? raw.UpdatedAt,
 });
 
-const emptyForm = { StyleId: 0, ComponentId: 0, YieldQuoted: '' };
+const emptyForm = { StyleId: 0, ComponentId: 0, Gsm: '', YieldQuoted: '' };
 
 const StyleYieldsPage: React.FC = () => {
   const modulePermissions = useModulePermissions('Style Yields');
@@ -84,10 +85,12 @@ const StyleYieldsPage: React.FC = () => {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!form.StyleId || !form.ComponentId) { setFormError('Style and Component are required.'); return; }
+    if (form.Gsm !== '' && (!Number.isFinite(Number(form.Gsm)) || Number(form.Gsm) < 0)) { setFormError('GSM cannot be negative.'); return; }
     setFormError(''); setSaving(true);
     try {
       const payload = {
         StyleId: Number(form.StyleId), ComponentId: Number(form.ComponentId),
+        Gsm: form.Gsm === '' ? null : Number(form.Gsm),
         YieldQuoted: form.YieldQuoted === '' ? null : Number(form.YieldQuoted),
       };
       if (editingId) await styleYieldsApi.update(editingId, payload); else await styleYieldsApi.create(payload);
@@ -104,7 +107,7 @@ const StyleYieldsPage: React.FC = () => {
   const openCreate = () => { setEditingId(null); setForm(emptyForm); setFormError(''); setDialogOpen(true); };
   const openEdit = (y: StyleYield) => {
     setEditingId(y.id);
-    setForm({ StyleId: y.styleId, ComponentId: y.componentId, YieldQuoted: y.yieldQuoted?.toString() ?? '' });
+    setForm({ StyleId: y.styleId, ComponentId: y.componentId, Gsm: y.gsm?.toString() ?? '', YieldQuoted: y.yieldQuoted?.toString() ?? '' });
     setFormError(''); setDialogOpen(true);
   };
 
@@ -136,19 +139,20 @@ const StyleYieldsPage: React.FC = () => {
           <Table size="small">
             <TableHead>
               <TableRow sx={{ backgroundColor: 'primary.main' }}>
-                {['Style', 'Component', 'Yield Quoted', 'Actions'].map(h =>
+                {['Style', 'Component', 'GSM', 'Yield Quoted', 'Actions'].map(h =>
                   <TableCell key={h} sx={{ color: 'white', fontWeight: 600, py: 1.5 }}>{h}</TableCell>)}
               </TableRow>
             </TableHead>
             <TableBody>
               {loading ? (
-                <TableRow><TableCell colSpan={4} align="center" sx={{ py: 4 }}><CircularProgress size={28} /></TableCell></TableRow>
+                <TableRow><TableCell colSpan={5} align="center" sx={{ py: 4 }}><CircularProgress size={28} /></TableCell></TableRow>
               ) : filtered.length === 0 ? (
-                <TableRow><TableCell colSpan={4} align="center" sx={{ py: 6, color: 'text.secondary' }}>No yields found</TableCell></TableRow>
+                <TableRow><TableCell colSpan={5} align="center" sx={{ py: 6, color: 'text.secondary' }}>No yields found</TableCell></TableRow>
               ) : filtered.map((y) => (
                 <TableRow key={y.id} hover>
                   <TableCell sx={{ fontWeight: 600 }}>{y.styleCode}</TableCell>
                   <TableCell>{y.componentCode}</TableCell>
+                  <TableCell>{y.gsm ?? '-'}</TableCell>
                   <TableCell>{y.yieldQuoted ?? '-'}</TableCell>
                   <TableCell>
                     <Tooltip title="Edit"><IconButton size="small" color="info" disabled={!modulePermissions.canEdit} onClick={() => openEdit(y)}><EditIcon fontSize="small" /></IconButton></Tooltip>
@@ -182,6 +186,7 @@ const StyleYieldsPage: React.FC = () => {
                 </Select>
               </FormControl>
               <Box sx={{ display: 'flex', gap: 2 }}>
+                <TextField fullWidth size="small" label="GSM" type="number" value={form.Gsm} onChange={e => setForm({ ...form, Gsm: e.target.value })} slotProps={{ htmlInput: { min: 0, step: 0.0001 } }} />
                 <TextField fullWidth size="small" label="Yield Quoted" type="number" value={form.YieldQuoted} onChange={e => setForm({ ...form, YieldQuoted: e.target.value })} />
               </Box>
             </Box>

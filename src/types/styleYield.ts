@@ -6,6 +6,7 @@ export interface StyleYield {
   styleCode: string;
   componentId: number;
   componentCode: string;
+  gsm?: number;
   yieldQuoted?: number;
   yieldReal?: number;
   notes?: string;
@@ -17,6 +18,7 @@ export interface StyleYield {
 export interface CreateStyleYieldInput {
   styleId: number;
   componentId: number;
+  gsm?: number;
   yieldQuoted?: number;
   yieldReal?: number;
   notes?: string;
