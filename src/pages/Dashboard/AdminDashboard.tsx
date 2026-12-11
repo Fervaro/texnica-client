@@ -165,6 +165,7 @@ const AdminDashboard: React.FC = () => {
   const totalPacked = packingItems.reduce((s, p) => s + p.packedQty, 0);
   const totalReady = packingItems.reduce((s, p) => s + p.readyToShipQty, 0);
   const totalPending = packingItems.reduce((s, p) => s + p.pendingPacking, 0);
+  const remainingPacked = Math.max(0, totalPacked - shippedPieces);
 
   // Total de cajas: agrupa por estilo/color/talla y divide piezas entre piezas por caja.
   const totalBoxes = useMemo(() => {
@@ -249,7 +250,7 @@ const AdminDashboard: React.FC = () => {
             <InventoryIcon sx={{ fontSize: 40, color: 'primary.main' }} />
             <Box>
               <Typography variant="h6" sx={{ fontWeight: 'bold' }}>Total Packed</Typography>
-              <Typography variant="h4" sx={{ color: 'primary.main', fontWeight: 'bold' }}>{totalPacked.toLocaleString()}</Typography>
+              <Typography variant="h4" sx={{ color: 'primary.main', fontWeight: 'bold' }}>{remainingPacked.toLocaleString()}</Typography>
             </Box>
           </Box>
         </Paper>
@@ -258,7 +259,7 @@ const AdminDashboard: React.FC = () => {
             <LocalShippingIcon sx={{ fontSize: 40, color: 'success.main' }} />
             <Box>
               <Typography variant="h6" sx={{ fontWeight: 'bold' }}>Ready to Ship</Typography>
-              <Typography variant="h4" sx={{ color: 'success.main', fontWeight: 'bold' }}>{totalReady.toLocaleString()}</Typography>
+              <Typography variant="h4" sx={{ color: 'success.main', fontWeight: 'bold' }}>{pendingShipPieces.toLocaleString()}</Typography>
             </Box>
           </Box>
         </Paper>

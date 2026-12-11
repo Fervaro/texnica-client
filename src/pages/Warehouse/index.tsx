@@ -55,6 +55,7 @@ const Warehouse: React.FC = () => {
   const [expandedFgpo, setExpandedFgpo] = useState<string | null>(null);
   const [shippedBoxes, setShippedBoxes] = useState(0);
   const [shippedPieces, setShippedPieces] = useState(0);
+  const [shippedPiecesByFgpo, setShippedPiecesByFgpo] = useState<Record<number, number>>({});
   const [fqEnabled, setFqEnabled] = useState(false);
 
   const { configs: fieldConfigs } = usePackingFieldConfigs();
@@ -102,18 +103,27 @@ const Warehouse: React.FC = () => {
         })));
         const shipments = (shipRes.data ?? []) as any[];
         let boxes = 0, pieces = 0;
+        const piecesByFgpo: Record<number, number> = {};
         shipments.forEach((sc: any) => {
           const lines = sc.lines ?? sc.Lines ?? [];
           const lineBoxes = lines.reduce((a: number, l: any) => a
             + (l.boxesToShip ?? l.BoxesToShip ?? 0)
             + (l.fqBoxesToShip ?? l.FqBoxesToShip ?? 0), 0);
-          const linePieces = lines.reduce((a: number, l: any) =>
-            a + (l.pieces ?? l.Pieces ?? (l.boxesToShip ?? l.BoxesToShip ?? 0) * (l.pcsPerCarton ?? l.PcsPerCarton ?? 0)), 0);
+          const linePieces = lines.reduce((a: number, l: any) => {
+            const lineFgpoId = l.fgpoId ?? l.FGPOId ?? 0;
+            const quantity = l.pieces ?? l.Pieces
+              ?? (l.boxesToShip ?? l.BoxesToShip ?? 0) * (l.pcsPerCarton ?? l.PcsPerCarton ?? 0);
+            if (lineFgpoId > 0) {
+              piecesByFgpo[lineFgpoId] = (piecesByFgpo[lineFgpoId] ?? 0) + quantity;
+            }
+            return a + quantity;
+          }, 0);
           boxes += lineBoxes;
           pieces += lines.length > 0 ? linePieces : (sc.totalShippedQty ?? sc.TotalShippedQty ?? 0);
         });
         setShippedBoxes(boxes);
         setShippedPieces(pieces);
+        setShippedPiecesByFgpo(piecesByFgpo);
       } catch (err: any) { setError(err?.response?.data?.message || 'Failed to load packing data.'); }
       finally { setLoading(false); }
     };
@@ -175,8 +185,11 @@ const Warehouse: React.FC = () => {
   // Resumen por FGPO: totales y desglose estilo+color+talla (cantidad de cajas).
   const fgpoSummary = useMemo(() => {
     return fgpoGroups.map(g => {
-      const totalPacked = g.items.reduce((s, p) => s + p.packedQty, 0);
-      const totalReady = g.items.reduce((s, p) => s + p.readyToShipQty, 0);
+      const packedPieces = g.items.reduce((s, p) => s + p.packedQty, 0);
+      const shippedForFgpo = shippedPiecesByFgpo[g.items[0]?.fgpoId ?? 0] ?? 0;
+      const totalPacked = Math.max(0, packedPieces - shippedForFgpo);
+      const readyPieces = g.items.reduce((s, p) => s + p.readyToShipQty, 0);
+      const totalReady = Math.max(0, readyPieces - shippedForFgpo);
       const totalPending = g.items.reduce((s, p) => s + p.pendingPacking, 0);
       const totalFq = g.items.reduce((s, p) => s + p.fqQty, 0);
 
@@ -235,9 +248,10 @@ const Warehouse: React.FC = () => {
         boxRows,
       };
     });
-  }, [fgpoGroups, visibleFields, availableFullFqBoxes]);
+  }, [fgpoGroups, visibleFields, availableFullFqBoxes, shippedPiecesByFgpo]);
 
   const totalBoxes = fgpoSummary.reduce((s, g) => s + g.totalBoxes, 0);
+  const remainingPackedPieces = Math.max(0, totalPacked - shippedPieces);
   const pendingShipPieces = Math.max(0, totalReady - shippedPieces);
   const pendingShipBoxes = Math.max(0, totalBoxes - shippedBoxes);
 
@@ -354,7 +368,7 @@ const Warehouse: React.FC = () => {
                 <InventoryIcon sx={{ fontSize: 26, color: 'primary.main' }} />
                 <Box>
                   <Typography variant="h6" sx={{ fontWeight: 'bold' }}>Total Packed</Typography>
-                  <Typography variant="h6" sx={{ color: 'primary.main', fontWeight: 'bold' }}>{totalPacked.toLocaleString()}</Typography>
+                  <Typography variant="h6" sx={{ color: 'primary.main', fontWeight: 'bold' }}>{remainingPackedPieces.toLocaleString()}</Typography>
                 </Box>
               </Box>
             </Paper>
@@ -363,7 +377,7 @@ const Warehouse: React.FC = () => {
                 <LocalShippingIcon sx={{ fontSize: 26, color: 'success.main' }} />
                 <Box>
                   <Typography variant="h6" sx={{ fontWeight: 'bold' }}>Ready to Ship</Typography>
-                  <Typography variant="h6" sx={{ color: 'success.main', fontWeight: 'bold' }}>{totalReady.toLocaleString()}</Typography>
+                  <Typography variant="h6" sx={{ color: 'success.main', fontWeight: 'bold' }}>{pendingShipPieces.toLocaleString()}</Typography>
                 </Box>
               </Box>
             </Paper>

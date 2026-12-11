@@ -145,6 +145,20 @@ const MasterDashboard: React.FC = () => {
   const totalCut = sumAll(data.cutCtrl, 'goodCut', 'GoodCut');
   const totalSew = sumAll(data.sew, 'dailyOutput', 'DailyOutput');
   const totalPacked = sumAll(data.pack, 'packedQty', 'PackedQty');
+  const totalShippedPacked = data.ship.reduce((total: number, shipment: any) => {
+    if (pick(shipment, 'active', 'Active') === false) return total;
+    const lines = pick(shipment, 'lines', 'Lines') ?? [];
+    if (lines.length > 0) {
+      return total + lines.reduce((sum: number, line: any) => {
+        if (pick(line, 'active', 'Active') === false) return sum;
+        const pieces = pick(line, 'pieces', 'Pieces')
+          ?? num(pick(line, 'boxesToShip', 'BoxesToShip')) * num(pick(line, 'pcsPerCarton', 'PcsPerCarton'));
+        return sum + num(pieces);
+      }, 0);
+    }
+    return total + num(pick(shipment, 'totalShippedQty', 'TotalShippedQty'));
+  }, 0);
+  const remainingPacked = Math.max(0, totalPacked - totalShippedPacked);
   const totalInTransit = sumAll(data.ship, 'inTransitQty', 'InTransitQty');
   const totalReceived = sumAll(data.ship, 'customerReceivedQty', 'CustomerReceivedQty');
 
@@ -153,7 +167,7 @@ const MasterDashboard: React.FC = () => {
     { label: 'Order Quantity', value: totalOrder, color: 'primary.main' },
     { label: 'Cut Quantity', value: totalCut, color: 'success.main' },
     { label: 'Sewing Output', value: totalSew, color: 'info.main' },
-    { label: 'Packed Quantity', value: totalPacked, color: 'warning.main' },
+    { label: 'Packed Quantity', value: remainingPacked, color: 'warning.main' },
     { label: 'In Transit', value: totalInTransit, color: 'info.main' },
     { label: 'Customer Received', value: totalReceived, color: 'success.main' },
   ];
