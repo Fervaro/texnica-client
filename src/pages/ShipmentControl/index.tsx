@@ -59,6 +59,7 @@ interface BoxOption {
   pcsPerCarton: number;
   packedQty: number;
   isFqBox: boolean;
+  isIrrBox: boolean;
 }
 
 const ShipmentControlPage: React.FC = () => {
@@ -102,15 +103,26 @@ const ShipmentControlPage: React.FC = () => {
 
   const boxKey = (b: BoxOption) => `${b.fgpoId}-${b.id}`;
 
-  const loadBoxesForFgpo = async (fgpoId: number) => {
-    if (!fgpoId) return;
+  const loadBoxesForFgpo = async (fgpoId: number, currentLines: ShipmentControl['lines'] = []) => {
+    if (!fgpoId) return [];
     try {
       const res = await packingControlsApi.getByFgpo(fgpoId);
-      const label = warehouseFgpoOptions.find(f => f.id === fgpoId)?.label ?? '';
+      const label = [...warehouseFgpos.map(f => ({ id: f.fgpoId, label: f.fgpoNumber })), ...fgpoList]
+        .find(f => f.id === fgpoId)?.label ?? '';
+      const currentByPackingId = new Map<number, { boxes: number; fqBoxes: number }>();
+      (currentLines ?? []).filter(line => line.fgpoId === fgpoId && line.packingControlId !== null && line.packingControlId !== undefined).forEach(line => {
+        const packingId = line.packingControlId!;
+        const existing = currentByPackingId.get(packingId) ?? { boxes: 0, fqBoxes: 0 };
+        existing.boxes += line.boxesToShip;
+        existing.fqBoxes += line.fqBoxesToShip ?? 0;
+        currentByPackingId.set(packingId, existing);
+      });
       const rows: BoxOption[] = (res.data ?? []).map((p: any): BoxOption => {
         const isFqBox = p.isFqBox ?? p.IsFqBox ?? false;
+        const isIrrBox = p.isIrrBox ?? p.IsIrrBox ?? false;
         const availableCartons = p.availableCartons ?? ((p.fullCartons ?? p.FullCartons ?? 0) + (p.partialCartons ?? p.PartialCartons ?? 0));
         const availableFqBoxes = p.availableFqBoxes ?? p.AvailableFqBoxes ?? 0;
+        const current = currentByPackingId.get(p.id ?? p.ID ?? 0) ?? { boxes: 0, fqBoxes: 0 };
         return ({
         id: p.id ?? p.ID ?? 0,
         fgpoId,
@@ -119,15 +131,18 @@ const ShipmentControlPage: React.FC = () => {
         color: p.color ?? p.Color ?? '',
         size: p.size ?? p.Size ?? '',
         boxCode: p.boxCode ?? p.BoxCode ?? '',
-        cartons: isFqBox ? 0 : availableCartons,
-        fqCartons: isFqBox ? (availableFqBoxes || availableCartons) : availableFqBoxes,
+        cartons: isFqBox ? 0 : availableCartons + current.boxes,
+        fqCartons: (isFqBox ? (availableFqBoxes || availableCartons) : availableFqBoxes) + current.fqBoxes,
         pcsPerCarton: p.pcsPerCarton ?? p.PcsPerCarton ?? 0,
         packedQty: p.packedQty ?? p.PackedQty ?? 0,
         isFqBox,
+        isIrrBox,
         });
-      }).filter((b: BoxOption) => b.cartons > 0 || b.fqCartons > 0);
+      }).filter((b: BoxOption) => b.cartons > 0 || b.fqCartons > 0 || currentByPackingId.has(b.id));
       setBoxes(prev => [...prev.filter(b => b.fgpoId !== fgpoId), ...rows]);
+      return rows;
     } catch { /* vacío */ }
+    return [];
   };
 
   const handleFgpoMultiChange = (ids: number[]) => {
@@ -158,27 +173,25 @@ const ShipmentControlPage: React.FC = () => {
   const setBoxQty = (b: BoxOption, value: string) => setBoxQuantities(prev => ({ ...prev, [boxKey(b)]: value }));
   const setFqBoxQty = (b: BoxOption, value: string) => setFqBoxQuantities(prev => ({ ...prev, [boxKey(b)]: value }));
 
-  const piecesPerBox = (box: BoxOption) => box.isFqBox ? box.packedQty : box.pcsPerCarton;
+  const piecesPerBox = (box: BoxOption) => box.isFqBox || box.isIrrBox ? box.packedQty : box.pcsPerCarton;
   const totalPieces = boxes.reduce((s, b) => s
     + (Number(boxQuantities[boxKey(b)] ?? '') || 0) * piecesPerBox(b)
     + (Number(fqBoxQuantities[boxKey(b)] ?? '') || 0) * (b.isFqBox ? b.packedQty : b.pcsPerCarton), 0);
 
-  const handleFgpoChange = (val: number) => {
-    setForm(prev => ({ ...prev, FGPOId: val }));
-    if (editingId === null) {
-      setSelectedFgpoIds([]);
-      setBoxes([]);
-      setBoxQuantities({});
-      setFqBoxQuantities({});
-      setForm(prev => ({ ...prev, PlannedQty: 0, ActualLoadedQty: 0, InTransitQty: 0, CustomerReceivedQty: 0, TotalShippedQty: 0 }));
-    }
-  };
-
   // En creación se seleccionan los FGPOs que están en warehouse (con cajas por enviar).
   const warehouseFgpoOptions = warehouseFgpos.map(f => ({ id: f.fgpoId, label: f.fgpoNumber }));
   const fgpoOptions = editingId === null ? warehouseFgpoOptions : fgpoList;
-  const openEdit = (item: ShipmentControl) => {
+  const openEdit = async (item: ShipmentControl) => {
     setEditingId(item.id);
+    const currentLines = item.lines ?? [];
+    const selectedIds = [...new Set(currentLines
+      .filter(line => line.packingControlId && (line.boxesToShip > 0 || (line.fqBoxesToShip ?? 0) > 0))
+      .map(line => line.fgpoId))];
+    if (selectedIds.length === 0) selectedIds.push(item.fgpoId);
+    setSelectedFgpoIds(selectedIds);
+    setBoxes([]);
+    setBoxQuantities({});
+    setFqBoxQuantities({});
     setForm({
       ShipmentNumber: item.shipmentNumber,
       FGPOId: item.fgpoId,
@@ -195,6 +208,17 @@ const ShipmentControlPage: React.FC = () => {
       Remarks: item.remarks ?? '',
     });
     setFormError(''); setDialogOpen(true);
+    const loadedRows = (await Promise.all(selectedIds.map(id => loadBoxesForFgpo(id, currentLines)))).flat();
+    const initialBoxes: Record<string, string> = {};
+    const initialFqBoxes: Record<string, string> = {};
+    for (const row of loadedRows) {
+      const line = currentLines.find(current => current.packingControlId === row.id && current.fgpoId === row.fgpoId);
+      if (!line) continue;
+      if (line.boxesToShip > 0) initialBoxes[boxKey(row)] = String(line.boxesToShip);
+      if ((line.fqBoxesToShip ?? 0) > 0) initialFqBoxes[boxKey(row)] = String(line.fqBoxesToShip);
+    }
+    setBoxQuantities(initialBoxes);
+    setFqBoxQuantities(initialFqBoxes);
   };
 
   const handleDelete = async (id: number) => {
@@ -244,7 +268,7 @@ const ShipmentControlPage: React.FC = () => {
         pcsPerCarton: x.b.pcsPerCarton,
       }));
 
-    if (editingId === null && lines.length === 0) {
+    if (lines.length === 0) {
       setFormError('Select at least one FGPO and enter boxes to ship.');
       return;
     }
@@ -258,11 +282,10 @@ const ShipmentControlPage: React.FC = () => {
         ETD: form.ETD ? new Date(form.ETD).toISOString() : null,
         ETA: form.ETA ? new Date(form.ETA).toISOString() : null,
       };
-      if (editingId === null) {
-        payload.lines = lines;
-        payload.plannedQty = totalPieces;
-        payload.totalShippedQty = totalPieces;
-      }
+      payload.FGPOId = selectedFgpoIds[0] ?? form.FGPOId;
+      payload.lines = lines;
+      payload.plannedQty = totalPieces;
+      payload.totalShippedQty = totalPieces;
       if (editingId) await update(editingId, payload);
       else await create(payload);
       setDialogOpen(false);
@@ -276,9 +299,11 @@ const ShipmentControlPage: React.FC = () => {
   const setF = (field: string, value: any) => setForm(prev => ({ ...prev, [field]: value }));
 
   // Vistas previas de las columnas calculadas
-  const variance = form.TotalShippedQty - form.PlannedQty;
-  const pending = Math.max(0, form.PlannedQty - form.TotalShippedQty);
-  const overship = Math.max(0, form.TotalShippedQty - form.PlannedQty);
+  const shipmentPlannedPreview = dialogOpen && selectedFgpoIds.length > 0 ? totalPieces : form.PlannedQty;
+  const shipmentTotalPreview = dialogOpen && selectedFgpoIds.length > 0 ? totalPieces : form.TotalShippedQty;
+  const variance = shipmentTotalPreview - shipmentPlannedPreview;
+  const pending = Math.max(0, shipmentPlannedPreview - shipmentTotalPreview);
+  const overship = Math.max(0, shipmentTotalPreview - shipmentPlannedPreview);
 
   return (
     <Box>
@@ -385,22 +410,15 @@ const ShipmentControlPage: React.FC = () => {
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
               <FormControl fullWidth size="small">
                 <InputLabel>FGPO *</InputLabel>
-                {editingId === null ? (
-                  <Select multiple value={selectedFgpoIds} label="FGPO *"
-                    onChange={e => handleFgpoMultiChange(e.target.value as number[])}
-                    renderValue={(sel) => {
-                      const ids = sel as number[];
-                      if (ids.length === 0) return <em>Select FGPOs (warehouse)...</em>;
-                      return warehouseFgpoOptions.filter(o => ids.includes(o.id)).map(o => o.label).join(', ');
-                    }}>
-                    {warehouseFgpoOptions.map((f) => <MenuItem key={f.id} value={f.id}>{f.label}</MenuItem>)}
-                  </Select>
-                ) : (
-                  <Select value={form.FGPOId || ''} label="FGPO *" onChange={e => handleFgpoChange(Number(e.target.value))}>
-                    <MenuItem value=""><em>Select a FGPO...</em></MenuItem>
-                    {fgpoOptions.map((f) => <MenuItem key={f.id} value={f.id}>{f.label}</MenuItem>)}
-                  </Select>
-                )}
+                <Select multiple value={selectedFgpoIds} label="FGPO *"
+                  onChange={e => handleFgpoMultiChange(e.target.value as number[])}
+                  renderValue={(sel) => {
+                    const ids = sel as number[];
+                    if (ids.length === 0) return <em>Select FGPOs (warehouse)...</em>;
+                    return fgpoOptions.filter(o => ids.includes(o.id)).map(o => o.label).join(', ');
+                  }}>
+                  {fgpoOptions.map((f) => <MenuItem key={f.id} value={f.id}>{f.label}</MenuItem>)}
+                </Select>
               </FormControl>
             </Grid>
             <Grid size={{ xs: 12, sm: 6, md: 4 }}>
@@ -411,15 +429,14 @@ const ShipmentControlPage: React.FC = () => {
                 </Select>
               </FormControl>
             </Grid>
-            {editingId === null ? (
-              <>
-                <Grid size={{ xs: 12 }}><Divider><Typography variant="caption" color="text.secondary">Boxes to ship</Typography></Divider></Grid>
-                <Grid size={{ xs: 12 }}>
-                  {selectedFgpoIds.length === 0 ? (
-                    <Typography variant="body2" color="text.secondary">Select one or more FGPOs to view available boxes.</Typography>
-                  ) : boxes.length === 0 ? (
-                    <Typography variant="body2" color="text.secondary">No boxes available for the selected FGPOs.</Typography>
-                  ) : (
+            <>
+              <Grid size={{ xs: 12 }}><Divider><Typography variant="caption" color="text.secondary">Boxes to ship</Typography></Divider></Grid>
+              <Grid size={{ xs: 12 }}>
+                {selectedFgpoIds.length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">Select one or more FGPOs to view available boxes.</Typography>
+                ) : boxes.length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">No boxes available for the selected FGPOs.</Typography>
+                ) : (
                     <TableContainer sx={{ maxHeight: 260 }}>
                       <Table size="small" stickyHeader>
                         <TableHead>
@@ -458,18 +475,15 @@ const ShipmentControlPage: React.FC = () => {
                         </TableBody>
                       </Table>
                     </TableContainer>
-                  )}
-                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                    Total pieces planned: {num(totalPieces)}
-                  </Typography>
-                </Grid>
-              </>
-            ) : (
+                )}
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                  Total pieces planned: {num(totalPieces)}
+                </Typography>
+              </Grid>
+            </>
+            {editingId !== null && (
               <>
-                <Grid size={{ xs: 12 }}><Divider><Typography variant="caption" color="text.secondary">Quantities</Typography></Divider></Grid>
-                <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-                  <TextField fullWidth size="small" label="Planned Qty" type="number" value={form.PlannedQty} onChange={e => setF('PlannedQty', Number(e.target.value))} />
-                </Grid>
+                <Grid size={{ xs: 12 }}><Divider><Typography variant="caption" color="text.secondary">Shipment Progress</Typography></Divider></Grid>
                 <Grid size={{ xs: 12, sm: 6, md: 4 }}>
                   <TextField fullWidth size="small" label="Actual Loaded Qty" type="number" value={form.ActualLoadedQty} onChange={e => setF('ActualLoadedQty', Number(e.target.value))} />
                 </Grid>
@@ -478,9 +492,6 @@ const ShipmentControlPage: React.FC = () => {
                 </Grid>
                 <Grid size={{ xs: 12, sm: 6, md: 4 }}>
                   <TextField fullWidth size="small" label="Customer Received Qty" type="number" value={form.CustomerReceivedQty} onChange={e => setF('CustomerReceivedQty', Number(e.target.value))} />
-                </Grid>
-                <Grid size={{ xs: 12, sm: 6, md: 4 }}>
-                  <TextField fullWidth size="small" label="Total Shipped Qty" type="number" value={form.TotalShippedQty} onChange={e => setF('TotalShippedQty', Number(e.target.value))} />
                 </Grid>
               </>
             )}

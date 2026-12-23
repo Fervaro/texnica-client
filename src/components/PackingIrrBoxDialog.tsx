@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
+  Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, FormControl, Grid, InputLabel, MenuItem, Select, TextField,
-  Typography,
+  Typography, ListItemText,
 } from '@mui/material';
 import { packingControlsApi } from '../utils/api';
 import { PackingIrrBoxOptions } from '../types';
@@ -18,7 +18,7 @@ interface Props {
 const today = () => new Date().toISOString().split('T')[0];
 
 const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSaved }) => {
-  const [fgpoId, setFgpoId] = useState(0);
+  const [selectedFgpoIds, setSelectedFgpoIds] = useState<number[]>([]);
   const [fgpoOptions, setFgpoOptions] = useState<Option[]>([]);
   const [fgpoLoading, setFgpoLoading] = useState(false);
   const [options, setOptions] = useState<PackingIrrBoxOptions | null>(null);
@@ -32,11 +32,13 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const optionsRequestId = useRef(0);
 
   useEffect(() => {
     if (!open) return;
-    setFgpoId(0); setOptions(null); setFieldNo(0); setVariantKey(''); setQuantities({});
-    setPackingDate(today()); setResponsiblePersonId(0); setRemarks(''); setManualCapacity(''); setError('');
+    optionsRequestId.current++;
+    setSelectedFgpoIds([]); setOptions(null); setFieldNo(0); setVariantKey(''); setQuantities({});
+    setPackingDate(today()); setResponsiblePersonId(0); setRemarks(''); setManualCapacity(''); setLoading(false); setError('');
     let active = true;
     setFgpoOptions([]);
     setFgpoLoading(true);
@@ -58,25 +60,29 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
   const capacity = Number(manualCapacity) || 0;
   const total = sizes.reduce((sum, s) => sum + (Number(quantities[s.size] ?? '') || 0), 0);
 
-  const loadOptions = async (id: number) => {
-    setFgpoId(id); setOptions(null); setFieldNo(0); setVariantKey(''); setQuantities({}); setError('');
-    if (!id) return;
+  const loadOptions = async (ids: number[]) => {
+    const requestId = ++optionsRequestId.current;
+    setSelectedFgpoIds(ids); setOptions(null); setFieldNo(0); setVariantKey(''); setQuantities({}); setError('');
+    if (ids.length === 0) { setLoading(false); return; }
     setLoading(true);
     try {
-      const res = await packingControlsApi.getIrrBoxOptions(id);
+      const res = await packingControlsApi.getIrrBoxOptions(ids);
       const raw = res.data ?? res;
+      if (requestId !== optionsRequestId.current) return;
       setOptions({
-        fgpoId: raw.fgpoId ?? raw.FGPOId ?? id,
+        fgpoIds: raw.fgpoIds ?? raw.FGPOIds ?? ids,
         categories: (raw.categories ?? raw.Categories ?? []).map((c: any) => ({ fieldNo: c.fieldNo ?? c.FieldNo, label: c.label ?? c.Label })),
         variants: (raw.variants ?? raw.Variants ?? []).map((v: any) => ({
+          fgpoIds: v.fgpoIds ?? v.FGPOIds ?? [],
           style: v.style ?? v.Style ?? '', color: v.color ?? v.Color ?? '',
           pcsPerCarton: v.pcsPerCarton ?? v.PcsPerCarton ?? 0,
           sizes: (v.sizes ?? v.Sizes ?? []).map((s: any) => ({ fieldNo: s.fieldNo ?? s.FieldNo, size: s.size ?? s.Size ?? '', availableQty: s.availableQty ?? s.AvailableQty ?? 0 })),
         })),
       });
     } catch (err: any) {
-      setError(err?.response?.data?.message || err?.response?.data || err?.message || 'Could not load IRR availability.');
-    } finally { setLoading(false); }
+      if (requestId === optionsRequestId.current)
+        setError(err?.response?.data?.message || err?.response?.data || err?.message || 'Could not load IRR availability.');
+    } finally { if (requestId === optionsRequestId.current) setLoading(false); }
   };
 
   const selectCategory = (value: number) => { setFieldNo(value); setQuantities({}); };
@@ -101,7 +107,7 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
 
   const submit = async () => {
     setError('');
-    if (!fgpoId || !fieldNo || !selectedVariant) { setError('Select an FGPO, IRR category, style and color.'); return; }
+    if (selectedFgpoIds.length === 0 || !fieldNo || !selectedVariant) { setError('Select one or more FGPOs, an IRR category, style and color.'); return; }
     if (!packingDate) { setError('Packing Date is required.'); return; }
     if (capacity <= 0) { setError('Box capacity must be greater than zero.'); return; }
     const lines = sizes.map(s => ({ size: s.size, quantity: Number(quantities[s.size] ?? '') || 0 })).filter(l => l.quantity > 0);
@@ -112,7 +118,7 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
     setSaving(true);
     try {
       await packingControlsApi.createIrrBox({
-        packingDate: new Date(packingDate).toISOString(), fgpoId, fieldNo,
+        packingDate: new Date(packingDate).toISOString(), fgpoIds: selectedFgpoIds, fieldNo,
         style: selectedVariant.style, color: selectedVariant.color,
         pcsPerCarton: capacity,
         responsiblePersonId: responsiblePersonId || null, remarks: remarks || null, lines,
@@ -131,9 +137,12 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
       <Grid container spacing={2} sx={{ mt: 0.5 }}>
         <Grid size={{ xs: 12, sm: 6 }}>
           <FormControl fullWidth size="small" disabled={fgpoLoading}><InputLabel>FGPO *</InputLabel>
-            <Select value={fgpoId || ''} label="FGPO *" onChange={e => loadOptions(Number(e.target.value))}>
-              <MenuItem value=""><em>Select an FGPO...</em></MenuItem>
-              {fgpoOptions.map(o => <MenuItem key={o.id} value={o.id}>{o.label}</MenuItem>)}
+            <Select multiple value={selectedFgpoIds} label="FGPO *" onChange={e => loadOptions(e.target.value as number[])}
+              renderValue={ids => fgpoOptions.filter(o => ids.includes(o.id)).map(o => o.label).join(', ')}>
+              {fgpoOptions.map(o => <MenuItem key={o.id} value={o.id}>
+                <Checkbox size="small" checked={selectedFgpoIds.includes(o.id)} />
+                <ListItemText primary={o.label} />
+              </MenuItem>)}
             </Select>
           </FormControl>
         </Grid>
@@ -166,6 +175,11 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
           {!options.variants.some(v => v.sizes.length > 0) && <Grid size={{ xs: 12 }}><Alert severity="info">No IRR pieces are available for this FGPO.</Alert></Grid>}
         </>}
         {selectedVariant && <>
+          <Grid size={{ xs: 12 }}>
+            <Typography variant="caption" color="text.secondary">
+              The IRR box may use matching pieces from the selected FGPOs and will be listed under the first FGPO that contributes pieces.
+            </Typography>
+          </Grid>
           <Grid size={{ xs: 12, sm: 6 }}>
             <TextField fullWidth size="small" label="Box capacity (pcs) *" type="number" value={manualCapacity} onChange={e => setManualCapacity(e.target.value)} slotProps={{ htmlInput: { min: 1, step: 1 } }} helperText="Suggested for this style/color; adjust as needed" />
           </Grid>

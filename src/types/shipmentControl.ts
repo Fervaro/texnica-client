@@ -47,6 +47,7 @@ export interface ShipmentControl {
 /** Línea de un embarque: cajas a enviar de un FGPO + talla/caja. */
 export interface ShipmentControlLine {
   id?: number;
+  packingControlId?: number | null;
   fgpoId: number;
   fgpoNumber?: string;
   style?: string;

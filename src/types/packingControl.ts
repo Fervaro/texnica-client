@@ -98,19 +98,20 @@ export interface CreatePackingFqBoxInput {
 export interface PackingIrrCategoryOption { fieldNo: number; label: string; }
 export interface PackingIrrSizeOption { fieldNo: number; size: string; availableQty: number; }
 export interface PackingIrrVariantOption {
+  fgpoIds: number[];
   style: string;
   color: string;
   pcsPerCarton: number;
   sizes: PackingIrrSizeOption[];
 }
 export interface PackingIrrBoxOptions {
-  fgpoId: number;
+  fgpoIds: number[];
   categories: PackingIrrCategoryOption[];
   variants: PackingIrrVariantOption[];
 }
 export interface CreatePackingIrrBoxInput {
   packingDate: string;
-  fgpoId: number;
+  fgpoIds: number[];
   fieldNo: number;
   style: string;
   color: string;

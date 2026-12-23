@@ -45,6 +45,7 @@ const mapShipmentControl = (raw: any): ShipmentControl => ({
   fgpoCount: raw.fgpoCount ?? raw.FgpoCount ?? 0,
   lines: (raw.lines ?? raw.Lines ?? []).map((l: any) => ({
     id: l.id ?? l.ID ?? 0,
+    packingControlId: l.packingControlId ?? l.PackingControlId ?? null,
     fgpoId: l.fgpoId ?? l.FGPOId ?? 0,
     fgpoNumber: l.fgpoNumber ?? l.FGPONumber ?? '',
     style: l.style ?? l.Style ?? '',
