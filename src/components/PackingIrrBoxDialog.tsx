@@ -25,6 +25,7 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
   const [fieldNo, setFieldNo] = useState(0);
   const [variantKey, setVariantKey] = useState('');
   const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const [quantityDrafts, setQuantityDrafts] = useState<Record<string, Record<string, string>>>({});
   const [packingDate, setPackingDate] = useState(today());
   const [responsiblePersonId, setResponsiblePersonId] = useState(0);
   const [remarks, setRemarks] = useState('');
@@ -37,7 +38,7 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
   useEffect(() => {
     if (!open) return;
     optionsRequestId.current++;
-    setSelectedFgpoIds([]); setOptions(null); setFieldNo(0); setVariantKey(''); setQuantities({});
+    setSelectedFgpoIds([]); setOptions(null); setFieldNo(0); setVariantKey(''); setQuantities({}); setQuantityDrafts({});
     setPackingDate(today()); setResponsiblePersonId(0); setRemarks(''); setManualCapacity(''); setLoading(false); setError('');
     let active = true;
     setFgpoOptions([]);
@@ -59,17 +60,26 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
   const sizes = selectedVariant?.sizes.filter(s => s.fieldNo === fieldNo) ?? [];
   const capacity = Number(manualCapacity) || 0;
   const total = sizes.reduce((sum, s) => sum + (Number(quantities[s.size] ?? '') || 0), 0);
+  const draftKey = (ids: number[], category: number, variant: string) =>
+    `${[...ids].sort((a, b) => a - b).join(',')}|${category}|${variant}`;
 
   const loadOptions = async (ids: number[]) => {
     const requestId = ++optionsRequestId.current;
-    setSelectedFgpoIds(ids); setOptions(null); setFieldNo(0); setVariantKey(''); setQuantities({}); setError('');
-    if (ids.length === 0) { setLoading(false); return; }
+    const currentKey = draftKey(selectedFgpoIds, fieldNo, variantKey);
+    const drafts = selectedFgpoIds.length && fieldNo && variantKey
+      ? { ...quantityDrafts, [currentKey]: quantities }
+      : quantityDrafts;
+    setQuantityDrafts(drafts);
+    setSelectedFgpoIds(ids); setOptions(null); setError('');
+    if (ids.length === 0) {
+      setFieldNo(0); setVariantKey(''); setQuantities({}); setLoading(false); return;
+    }
     setLoading(true);
     try {
       const res = await packingControlsApi.getIrrBoxOptions(ids);
       const raw = res.data ?? res;
       if (requestId !== optionsRequestId.current) return;
-      setOptions({
+      const loadedOptions: PackingIrrBoxOptions = {
         fgpoIds: raw.fgpoIds ?? raw.FGPOIds ?? ids,
         categories: (raw.categories ?? raw.Categories ?? []).map((c: any) => ({ fieldNo: c.fieldNo ?? c.FieldNo, label: c.label ?? c.Label })),
         variants: (raw.variants ?? raw.Variants ?? []).map((v: any) => ({
@@ -78,19 +88,42 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
           pcsPerCarton: v.pcsPerCarton ?? v.PcsPerCarton ?? 0,
           sizes: (v.sizes ?? v.Sizes ?? []).map((s: any) => ({ fieldNo: s.fieldNo ?? s.FieldNo, size: s.size ?? s.Size ?? '', availableQty: s.availableQty ?? s.AvailableQty ?? 0 })),
         })),
-      });
+      };
+      const nextFieldNo = loadedOptions.categories.some(category => category.fieldNo === fieldNo) ? fieldNo : 0;
+      const nextVariantKey = loadedOptions.variants.some(variant =>
+        `${variant.style}\u0000${variant.color}` === variantKey
+        && variant.sizes.some(size => size.fieldNo === nextFieldNo)) ? variantKey : '';
+      setOptions(loadedOptions);
+      setFieldNo(nextFieldNo);
+      setVariantKey(nextVariantKey);
+      const nextKey = draftKey(ids, nextFieldNo, nextVariantKey);
+      setQuantities(drafts[nextKey] ?? (nextVariantKey ? quantities : {}));
+      const nextVariant = loadedOptions.variants.find(variant => `${variant.style}\u0000${variant.color}` === nextVariantKey);
+      setManualCapacity(nextVariant?.pcsPerCarton ? String(nextVariant.pcsPerCarton) : '');
     } catch (err: any) {
       if (requestId === optionsRequestId.current)
         setError(err?.response?.data?.message || err?.response?.data || err?.message || 'Could not load IRR availability.');
     } finally { if (requestId === optionsRequestId.current) setLoading(false); }
   };
 
-  const selectCategory = (value: number) => { setFieldNo(value); setQuantities({}); };
+  const selectCategory = (value: number) => {
+    if (selectedFgpoIds.length && fieldNo && variantKey)
+      setQuantityDrafts(prev => ({ ...prev, [draftKey(selectedFgpoIds, fieldNo, variantKey)]: quantities }));
+    setFieldNo(value);
+    setQuantities(quantityDrafts[draftKey(selectedFgpoIds, value, variantKey)] ?? {});
+  };
   const selectVariant = (value: string) => {
     const variant = options?.variants.find(v => `${v.style}\u0000${v.color}` === value);
     setVariantKey(value);
-    setQuantities({});
+    setQuantities(quantityDrafts[draftKey(selectedFgpoIds, fieldNo, value)] ?? {});
     setManualCapacity(variant?.pcsPerCarton ? String(variant.pcsPerCarton) : '');
+  };
+
+  const setSizeQuantity = (size: string, value: string) => {
+    const next = { ...quantities, [size]: value };
+    setQuantities(next);
+    if (selectedFgpoIds.length && fieldNo && variantKey)
+      setQuantityDrafts(prev => ({ ...prev, [draftKey(selectedFgpoIds, fieldNo, variantKey)]: next }));
   };
 
   const autoFill = () => {
@@ -103,6 +136,8 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
       if (remaining <= 0) break;
     }
     setQuantities(next);
+    if (selectedFgpoIds.length && fieldNo && variantKey)
+      setQuantityDrafts(prev => ({ ...prev, [draftKey(selectedFgpoIds, fieldNo, variantKey)]: next }));
   };
 
   const submit = async () => {
@@ -185,7 +220,7 @@ const PackingIrrBoxDialog: React.FC<Props> = ({ open, onClose, userOptions, onSa
           </Grid>
           <Grid size={{ xs: 12 }}><Divider><Typography variant="caption" color="text.secondary">Pieces by size · {options?.categories.find(c => c.fieldNo === fieldNo)?.label}</Typography></Divider></Grid>
           {sizes.length === 0 ? <Grid size={{ xs: 12 }}><Typography variant="body2" color="text.secondary">No remaining pieces for this category, style and color.</Typography></Grid> : sizes.map(s => <Grid size={{ xs: 6, sm: 4 }} key={s.size}>
-            <TextField fullWidth size="small" type="number" label={`${s.size} · available ${s.availableQty}`} value={quantities[s.size] ?? ''} onChange={e => setQuantities(prev => ({ ...prev, [s.size]: e.target.value }))} slotProps={{ htmlInput: { min: 0, max: s.availableQty } }} />
+            <TextField fullWidth size="small" type="number" label={`${s.size} · available ${s.availableQty}`} value={quantities[s.size] ?? ''} onChange={e => setSizeQuantity(s.size, e.target.value)} slotProps={{ htmlInput: { min: 0, max: s.availableQty } }} />
           </Grid>)}
           {sizes.length > 0 && <Grid size={{ xs: 12 }}><Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><Button variant="outlined" size="small" onClick={autoFill} disabled={capacity <= 0}>Auto-fill</Button><Chip size="small" variant="outlined" color={total > capacity ? 'error' : total === capacity ? 'success' : 'default'} label={`Total: ${total} / ${capacity}`} /></Box></Grid>}
         </>}
